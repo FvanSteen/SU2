@@ -51,6 +51,15 @@ void CRadialBasisFunctionInterpolation::SetVolume_Deformation(CGeometry* geometr
   //   }
   // }
   // if (rank == MASTER_NODE) cout << "this is the development code!" << endl;
+
+  // for (auto iMarker = 0u; iMarker < config->GetnMarker_All(); iMarker++) {
+  //     for (auto iVertex = 0ul; iVertex < geometry->nVertex[iMarker]; iVertex++) {
+  //         const auto iNode = geometry->vertex[iMarker][iVertex]->GetNode(); 
+  //         cout << "sensitivity node: " << iNode << "\t" << geometry->nodes->GetGlobalIndex(iNode) << "\t" <<  geometry->GetSensitivity(iNode, 0) << "\t" << geometry->GetSensitivity(iNode, 1) << endl;
+  //   }
+  // }
+  
+
   
 
   /*--- Retrieve type of RBF and its support radius ---*/ 
@@ -80,11 +89,11 @@ void CRadialBasisFunctionInterpolation::SetVolume_Deformation(CGeometry* geometr
   const bool surfaceCorrection = SetBoundNodes(geometry, config, Derivative);
   
   vector<unsigned long> internalNodes; 
-  if(Derivative) {
-    SetInternalNodesDerivative(geometry, config, internalNodes);
-  } else {
+  // if(Derivative) {
+  //   SetInternalNodesDerivative(geometry, config, internalNodes);
+  // } else {
     SetInternalNodes(geometry, config, internalNodes);
-  }
+  // }
 
   
 
@@ -100,6 +109,7 @@ void CRadialBasisFunctionInterpolation::SetVolume_Deformation(CGeometry* geometr
     if(!Derivative && PreserveIL) { // TODO -  likely only need PreserveIL condition
       SolveRBF_System_IL(geometry, config, kindRBF, Derivative, ForwardProjectionDerivative, Screen_Output);
     }
+
    
     nCtrlNodesGlobal = 0;
     /*--- Solving the RBF system, resulting in the interpolation coefficients ---*/
@@ -162,6 +172,11 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
 
     DataReduction = true;    
 
+    ofstream file("control_nodes_inflation_layer.txt", std::ios::trunc);
+    file.close();
+    ofstream file2("internal_nodes_inflation_layer.txt", std::ios::trunc);
+    file2.close();
+
     for (auto iMarker : node_indices[NODETYPE::IL_WALL]){   
      
       
@@ -172,7 +187,7 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
 
       // check if tag potentially has a sharp edge
       sharpEdge = Opps(geometry, iMarker.second); // TODO - rename function
-
+      cout << "Treated as sharpedge geometry: " << sharpEdge << endl;
       unsigned long greedyIterations = 0;
 
       if (dataReductionCfg) {
@@ -230,11 +245,23 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
       GetInterpolationCoefficients(geometry, config, type, radius_IL, ForwardProjectionDerivative, rhs, invInterpMat);
 
       auto edge_nodes = node_indices[NODETYPE::IL_EDGE][iMarker.first];
+
+      ofstream init("init_t4.txt");
+      for(auto iNode : edge_nodes) {
+        auto c = geometry->nodes->GetCoord(nodes[iNode]->GetIndex());
+        init << c[0] << "\t" << c[1] << endl; 
+      }
+      init.close();
       // free displacement: 
+      ofstream fd("free_disp_t4.txt");
       for(auto iNode : edge_nodes) {
         ApplyRBF(geometry, type, radius_IL, nodes[iNode]);
+        auto c = nodes[iNode]->GetNewCoord();
+        fd << c[0] << "\t" << c[1] << endl;
       }  
+      fd.close();
 
+      ofstream wc("updated_coords_t4.txt");
       // update wall nodes
       for( auto jNode : iMarker.second){
 
@@ -246,7 +273,11 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
         for(auto iDim = 0u; iDim < nDim; iDim++){
           geometry->nodes->AddCoord(node, iDim, var_coord[iDim]/nIter);
         }
+        auto x = geometry->nodes->GetCoord(nodes[jNode]->GetIndex());
+        wc << x[0] << "\t" << x[1] << endl;
       }
+      wc.close();
+      
       // FIXME for now all nodes are updated..
       for (auto jNode : per_nodes) {
         auto markerLocal = jNode->GetMarker();
@@ -259,7 +290,7 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
           geometry->nodes->AddCoord(node, iDim, var_coord[iDim]/nIter);
         }
       }
-
+      
       geometry->SetBoundControlVolume(config, UPDATE);
 
 
@@ -274,6 +305,7 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
       su2double dist_vec[nDim];
       su2double added_thickness;
 
+      ofstream final("final_coords_t4.txt");
       /*--- Loop over inflation layer wall nodes ---*/
         for ( auto iNode : edge_nodes){
           /*--- Get nearest wall node ---*/
@@ -296,9 +328,8 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
 
           /*--- Dot product to obtain current inflation layer height ---*/
           auto dp = GeometryToolbox::DotProduct(nDim, normal, dist_vec);
-          added_thickness =  (config->GetInflation_Layer_Mode() == INFLATION_LAYER_MODE::PROJECT_HEIGHT)  ? SU2_TYPE::GetValue(nodes[iNode]->GetILHeight() - dp) : 0; // TODO -  for RBF anchoring then maybe we don't need to do the NN search
-          
-          
+          added_thickness = (config->GetInflation_Layer_Mode() == INFLATION_LAYER_MODE::PROJECT_HEIGHT)  ? SU2_TYPE::GetValue(nodes[iNode]->GetILHeight() - dp) : 0; // TODO -  for RBF anchoring then maybe we don't need to do the NN search
+                    
           /*--- Apply required change in coordinates and store variation w.r.t. initial coordinates. ---*/
           su2double var_coord[nDim];
           for(auto iDim = 0u; iDim < nDim; iDim++){
@@ -306,6 +337,7 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
           }
 
           const su2double* updated_new_coord = nodes[iNode]->GetNewCoord();
+          final << updated_new_coord[0] << "\t" << updated_new_coord[1] << endl;
           su2double* initial_coord = geometry->nodes->GetCoord(nodes[iNode]->GetIndex());
 
           for (auto iDim = 0u; iDim < nDim; iDim++) {
@@ -314,6 +346,8 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
 
           nodes[iNode]->SetVarCoord(var_coord, nDim);
         }
+        final.close();
+
    
 
       // revert geometry: 
@@ -386,15 +420,35 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
         }
       }
 
+
+      std::ofstream file_app("control_nodes_inflation_layer.txt", std::ios::app);
+
+      // loop through wall nodes:
+      for( auto jNode : iMarker.second){
+        file_app << nodes[jNode]->GetIndex() << endl;
+      }
+      for (auto jNode : edge_nodes) {
+        file_app << nodes[jNode]->GetIndex() << endl;
+      }
+
+      // for (auto type : CtrlTypeVec) {
+      //   for (auto marker : ctrl_node_indices[type]) {
+      //     for (auto idx : marker.second) {
+      //       file_app << geometry->nodes->GetGlobalIndex(idx) << endl;
+      //     }
+      //   }
+      // }
+      file_app.close();
+
       auto ad = CreateADT(geometry, iMarker.second,  nodes[*iMarker.second.begin()]->GetMarker(), true, true);
-      
+      ofstream file2("internal_nodes_inflation_layer.txt", std::ios::app);
       for (auto iStep = 0ul; iStep < nIter; iStep++) {
 
         GetInterpolationCoefficients(geometry, config, type, radius_IL, ForwardProjectionDerivative, rhs, invInterpMat);
 
         su2double var_coord[nDim]{0.0};          
         for (auto iNode : layerNodes[iMarker.first]) {
-
+          file2 << iNode << endl;
           auto targetCoords = geometry->nodes->GetCoord(iNode);
           // obtain nearest wall normal here
           GetNearestNode(ad.get(), targetCoords, pointID, rankID, dist);
@@ -484,10 +538,8 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
         }        
       }
 
-
+      file2.close();
       nIter = 1;
-
-
       
     // revert edge back to initial position... 
 
@@ -517,6 +569,7 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System_IL(CGeometry* geometry, 
     ctrl_node_indices[NODETYPE::IL_EDGE].clear();
     
     sharpEdge = false;
+  
   }
 
 
@@ -597,6 +650,30 @@ void CRadialBasisFunctionInterpolation::SolveRBF_System(CGeometry* geometry, CCo
   
   /*--- Once the data reduction tolerance is reached the error for the periodic nodes has to be determined. ---*/
   if (Derivative){
+
+    if(PreserveIL) {
+      //first find the update of the edge and boundary nodes.
+
+      // select right control nodes: all edge nodes and other boundary nodes, and get the inverse matrix. 
+      // set the internal node derivatives on the right hand side.
+
+      // Operations: 
+      // - computes intermediate = Phi_i,e+c^T * d_int
+      // - compute inv(Phi_c,c) * intermediate = update edge nodes and other control nodes
+
+
+      // now for each inflation layer zone: 
+        // select right control nodes: edge + surface nodes and get inverse matrix (with the sharp edge treatment too... )
+        // set internal nodes of inflation layer derivatives in RHS vector
+        // do same operations as above.. and update the edge + surface nodes sens. 
+
+        // select right control nodes: only surface nodes and get the inverse matrix.. 
+        // set the derivatives of the edge nodes in RHS vector.
+        // do same operations as above.. and update the surface node sens. 
+
+      
+    }
+
     SetInternalNodeDerivatives(geometry, config, internalNodes, ForwardProjectionDerivative);
     ComputeSensitivity(geometry, type, radius, invInterpMat, internalNodes); 
   }
@@ -735,6 +812,10 @@ void CRadialBasisFunctionInterpolation::ComputeSensitivity(CGeometry* geometry, 
           Where Phi are the interpolation matrices and c and i represent the control and internal nodes.
           This computation is split into two parts, the calculation of Phi_ci * sens_i resulting in a intermediate product vector,
           and inv(Phi_cc) * intermediateProduct.   ---*/
+
+  
+
+  
 
   /*--- Compute Phi_ci * sens_i, result is stored in intermediateProduct ---*/
   const auto vectorSize = nCtrlNodesGlobal * nDim;
@@ -969,6 +1050,7 @@ const bool CRadialBasisFunctionInterpolation::SetBoundNodes(CGeometry* geometry,
     auto type = per_nodes[x]->GetNodeType();
     per_node_indices[type][global_marker].insert(x);
   }
+  cout << "number of nodes: " << nodes.size() << endl;
 
   return surfaceCorrection;
 }
@@ -1620,6 +1702,7 @@ void CRadialBasisFunctionInterpolation::UpdateGridCoord_Derivatives(CGeometry* g
       // summation of current sensitivity and the computed update
       su2double sens_new =  geometry->GetSensitivity(iPoint, iDim) + sensitivityUpdate[near_point_id * nDim + iDim]/2;
       if (iDim == 0 ){
+        cout << "sensitivity node: " << geometry->nodes->GetGlobalIndex(iPoint) << "\t" <<  geometry->GetSensitivity(iPoint, 0) << "\t" << geometry->GetSensitivity(iPoint, 1) << endl;
         // cout << "periodic node: "<<  geometry->nodes->GetGlobalIndex(iPoint) << "\t" << sensitivityUpdate[near_point_id * nDim] <<  "\t" << sensitivityUpdate[near_point_id * nDim + 1] << "\t" <<
         //  *CtrlCoords[near_point_id *nDim] << "\t" << *CtrlCoords[near_point_id *nDim+1] << endl;
       }
@@ -1663,6 +1746,10 @@ void CRadialBasisFunctionInterpolation::UpdateGridCoord_Derivatives(CGeometry* g
                 su2double sens_new =  geometry->GetSensitivity(iPoint, iDim) + sensitivityUpdate[idx * nDim + iDim]/2;  
                 geometry->SetSensitivity(iPoint, iDim, sens_new);
               }else {
+                // TODO -  remove print statement
+                if (iDim == 0 ){
+                  cout << "sensitivity node: " << geometry->nodes->GetGlobalIndex(iPoint) << "\t" <<  geometry->GetSensitivity(iPoint, 0) << "\t" << geometry->GetSensitivity(iPoint, 1) << endl;
+                }
                 su2double sens_new =  geometry->GetSensitivity(iPoint, iDim) + sensitivityUpdate[idx * nDim + iDim];
                 geometry->SetSensitivity(iPoint, iDim, sens_new);
               }
@@ -1683,6 +1770,7 @@ void CRadialBasisFunctionInterpolation::UpdateGridCoord_Derivatives(CGeometry* g
   } else {
     SU2_MPI::Error("Missing feature in RBF interpolation", CURRENT_FUNCTION);
   }
+  // exit(0);
 
 }
 
@@ -1817,6 +1905,10 @@ void CRadialBasisFunctionInterpolation::UpdateBoundCoords(CGeometry* geometry, C
         auto varCoord = isInfLayEdge ? nodes[idx_i]->GetVarCoord() : geometry->vertex[nodes[idx_i]->GetMarker()][nodes[idx_i]->GetVertex()]->GetVarCoord();
         for (auto iDim = 0u; iDim < nDim; iDim++) {
           geometry->nodes->AddCoord(nodes[idx_i]->GetIndex(), iDim, varCoord[iDim] * VarIncrement);   
+          if (isInfLayEdge){
+            auto c =  geometry->nodes->GetCoord(nodes[idx_i]->GetIndex());
+            cout << c[0] << "\t" << c[1] << endl;
+          }
         }
       }
     }
@@ -1960,6 +2052,8 @@ void CRadialBasisFunctionInterpolation::SetCtrlNodeCoords(CGeometry* geometry, C
 
   CtrlNormals.resize(nCtrlNodesGlobal*nDim);
 
+  ofstream cc("control_coords.txt");
+  ofstream cn("control_normals.txt");
   /*--- Gathering local control node coordinates, cylindrical if necessary. ---*/  
   for (const auto& iType : CtrlTypeVec) {
     const auto& markerToNodeSet = DataReduction ? ctrl_node_indices[iType] : node_indices[iType];
@@ -1977,9 +2071,13 @@ void CRadialBasisFunctionInterpolation::SetCtrlNodeCoords(CGeometry* geometry, C
           CtrlNormals[index] = norm[iDim];
           localCoords[index++] = coord[iDim];
         }
+        cc << coord[0] << "\t" << coord[1] << endl;
+        cn << norm[0] << "\t" << norm[1] << endl;
       }
     }
   }
+  cc.close();
+  cn.close();
 
   /*--- Distributing global control node coordinates among all processes ---*/
   CtrlCoords.resize(nCtrlNodesGlobal*nDim);
@@ -2798,7 +2896,7 @@ void CRadialBasisFunctionInterpolation::ApplyRBF(CGeometry* geometry, const RADI
       }
       contribution = GetRbfWeight(normal, &CtrlNormals[offset]) ;
       if (contribution < 1.0) {
-        contribution = 1.0 - SU2_TYPE::GetValue(CRadialBasisFunction::Get_RadialBasisValue(RADIAL_BASIS::WENDLAND_C2, 0.003*0.5, dist))*(1.0 - contribution);
+        contribution = 1.0 - SU2_TYPE::GetValue(CRadialBasisFunction::Get_RadialBasisValue(RADIAL_BASIS::WENDLAND_C2, 0.003*0.5, dist))*(1.0 - contribution); // TODO -  what is this radius? 
       }
     }
     /*--- Evaluate RBF based on distance ---*/
@@ -3233,6 +3331,7 @@ su2double CRadialBasisFunctionInterpolation::GetRbfWeight(const su2double* norma
   const su2double gate = 1.0 / (1.0 + exp(-steepness * (cos_ang - cos_center)));
 
   return min_weight + (1.0 - min_weight) * gate;
+  // return 1.0;
 }
 
 void CRadialBasisFunctionInterpolation::SetPeriodicGeoPairs(CGeometry* geometry, CConfig* config) {
