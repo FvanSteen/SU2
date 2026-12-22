@@ -61,7 +61,7 @@ class CRadialBasisFunctionInterpolation : public CVolumetricMovement {
   ~CRadialBasisFunctionInterpolation() override;
 
   /*!
-   * \brief Grid deformation using the spring analogy method.
+   * \brief Grid deformation using radial basis function interpolation.
    * \param[in] geometry - Geometrical definition of the problem.
    * \param[in] config - Definition of the particular problem.
    * \param[in] UpdateGeo - Update geometry.
@@ -99,7 +99,8 @@ class CRadialBasisFunctionInterpolation : public CVolumetricMovement {
    * \param[in] type - Type of radial basis function.
    * \param[in] radius - Support radius of the radial basis function.
    */
-  void SolveRBFSystem(CGeometry* geometry, CConfig* config, const RADIAL_BASIS& type, su2double radius);
+  void SolveRBFSystem(CGeometry* geometry, CConfig* config, const RADIAL_BASIS& type, su2double radius,
+                      bool Screen_Output);
 
   /*!
    * \brief Obtaining the interpolation coefficients of the control nodes.
@@ -213,4 +214,19 @@ class CRadialBasisFunctionInterpolation : public CVolumetricMovement {
    * \param[in] radius - Support radius of the radial basis function.
    */
   void UpdateBoundCoords(CGeometry* geometry, CConfig* config, const RADIAL_BASIS& type, su2double radius);
+
+  /*!
+   * \brief Apply correction to the nonzero error boundary nodes.
+   * \param[in] geometry - Geometrical definition of the problem.
+   * \param[in] config - Definition of the particular problem.
+   * \param[in] type - Type of radial basis function.
+   * \param[in] internalNodes - Internal nodes.
+   */
+  void SetCorrection(CGeometry* geometry, CConfig* config, const RADIAL_BASIS& type,
+                     const vector<unsigned long>& internalNodes);
+
+  /*!
+   * \brief Deleting the RBF nodes and resetting the data of a previous deformation.
+   */
+  void ClearNodes();
 };
