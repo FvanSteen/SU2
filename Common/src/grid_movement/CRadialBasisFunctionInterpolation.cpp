@@ -110,9 +110,6 @@ void CRadialBasisFunctionInterpolation::SolveRBFSystem(CGeometry* geometry, CCon
   const auto& rbfParam = config->GetRBFParam();
 
   if (rbfParam.DataReduction) {
-    /*--- Error tolerance for the data reduction tolerance ---*/
-    const su2double dataReductionTolerance = rbfParam.GreedyTolerance;
-
     /*--- Local maximum error node and corresponding maximum error  ---*/
     unsigned long maxErrorNodeLocal;
     su2double maxErrorLocal{0};
@@ -121,6 +118,7 @@ void CRadialBasisFunctionInterpolation::SolveRBFSystem(CGeometry* geometry, CCon
     if (ControlNodes->empty()) {
       GetInitMaxErrorNode(geometry, config, maxErrorNodeLocal, maxErrorLocal);
       SU2_MPI::Allreduce(&maxErrorLocal, &MaxErrorGlobal, 1, MPI_DOUBLE, MPI_MAX, SU2_MPI::GetComm());
+      DataReductionTolerance = rbfParam.GreedyTolerance * MaxErrorGlobal;
     }
 
     /*--- Number of greedy iterations. ---*/
@@ -131,7 +129,7 @@ void CRadialBasisFunctionInterpolation::SolveRBFSystem(CGeometry* geometry, CCon
     }
 
     /*--- While the maximum error is above the tolerance, data reduction algorithm is continued. ---*/
-    while (MaxErrorGlobal > dataReductionTolerance || greedyIter == 0) {
+    while (MaxErrorGlobal > DataReductionTolerance || greedyIter == 0) {
       /*--- In case of a nonzero local error, control nodes are added ---*/
       if (maxErrorLocal > 0) {
         AddControlNode(maxErrorNodeLocal);
@@ -659,4 +657,5 @@ void CRadialBasisFunctionInterpolation::ClearNodes() {
   ControlNodes = nullptr;
   nCtrlNodesGlobal = 0;
   MaxErrorGlobal = 0.0;
+  DataReductionTolerance = 0.0;
 }
