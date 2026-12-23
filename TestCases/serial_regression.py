@@ -1561,6 +1561,19 @@ def main():
     pass_list.append(naca0012_def_file.run_def(args.tsan, args.asan))
     test_list.append(naca0012_def_file)
 
+    # Inviscid NACA0012 (triangles) RBF
+    naca0012_rbf_def            = TestCase('naca0012_def')
+    naca0012_rbf_def.cfg_dir   = "deformation/naca0012"
+    naca0012_rbf_def.cfg_file  = "def_NACA0012.cfg"
+    naca0012_rbf_def.test_iter = 36
+    naca0012_rbf_def.test_vals = [0.000881862]
+    naca0012_rbf_def.command   =  TestCase.Command(exec = "SU2_DEF")
+    naca0012_rbf_def.timeout   = 1600
+    naca0012_rbf_def.tol       = 1e-06
+
+    pass_list.append(naca0012_def.run_def(args.tsan, args.asan))
+    test_list.append(naca0012_def)   
+
     # RAE2822 (mixed tris + quads)
     rae2822_def            = TestCase('rae2822_def')
     rae2822_def.cfg_dir   = "deformation/rae2822"
