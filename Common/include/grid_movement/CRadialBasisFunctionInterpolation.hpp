@@ -36,10 +36,8 @@
  */
 class CRadialBasisFunctionInterpolation : public CVolumetricMovement {
  protected:
-  vector<CRadialBasisFunctionNode*>* ControlNodes = nullptr; /*!< \brief Vector with control nodes*/
-  vector<CRadialBasisFunctionNode*> BoundNodes;              /*!< \brief Vector with boundary nodes.*/
-  vector<CRadialBasisFunctionNode*>
-      ReducedControlNodes; /*!< \brief Vector with selected control nodes in data reduction algorithm. */
+  vector<CRadialBasisFunctionNode*> nodes; /*!< \brief vector containing all boundary nodes.*/
+  vector<unsigned long> ctrl_node_indices; /*!< \brief Indices in nodes of the control nodes. */
 
   su2activematrix CtrlNodeDeformation; /*!< \brief Control Node Deformation.*/
   su2activematrix InterpCoeff;         /*!< \brief Control node interpolation coefficients.*/
@@ -47,7 +45,7 @@ class CRadialBasisFunctionInterpolation : public CVolumetricMovement {
   unsigned long nCtrlNodesGlobal{0}; /*!< \brief Total number of control nodes.*/
   su2activematrix CtrlCoords;        /*!< \brief Coordinates of the control nodes.*/
 
-  su2double MaxErrorGlobal{0.0}; /*!< \brief Maximum error data reduction algorithm.*/
+  su2double MaxErrorGlobal{0.0};         /*!< \brief Maximum error data reduction algorithm.*/
   su2double DataReductionTolerance{0.0}; /*!< \brief Tolerance of the data reduction algorithm.*/
 
  public:

@@ -38,6 +38,7 @@ class CRadialBasisFunctionNode {
   unsigned long idx;         /*!< \brief Global index. */
   unsigned short marker_idx; /*!< \brief Marker index. */
   unsigned long vertex_idx;  /*!< \brief Vertex index. */
+  bool control = false;      /*!< \brief Control node. */
 
   su2double error[3]; /*!< \brief Nodal data reduction error. */
 
@@ -84,4 +85,15 @@ class CRadialBasisFunctionNode {
    * \return Nodal error.
    */
   inline const su2double* GetError() const { return error; }
+
+  /*!
+   * \brief Set RBF control node.
+   */
+  inline void SetControl() { control = true; }
+
+  /*!
+   * \brief Get RBF control node.
+   * \return RBF control node.
+   */
+  inline bool GetControl() const { return control; }
 };

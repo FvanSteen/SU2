@@ -115,7 +115,7 @@ void CRadialBasisFunctionInterpolation::SolveRBFSystem(CGeometry* geometry, CCon
     su2double maxErrorLocal{0};
 
     /*--- Obtaining the initial maximum error nodes, which are found based on the maximum applied deformation. */
-    if (ControlNodes->empty()) {
+    if (ctrl_node_indices.empty()) {
       GetInitMaxErrorNode(geometry, config, maxErrorNodeLocal, maxErrorLocal);
       SU2_MPI::Allreduce(&maxErrorLocal, &MaxErrorGlobal, 1, MPI_DOUBLE, MPI_MAX, SU2_MPI::GetComm());
       DataReductionTolerance = rbfParam.GreedyTolerance * MaxErrorGlobal;
@@ -190,26 +190,22 @@ void CRadialBasisFunctionInterpolation::SetBoundNodes(CGeometry* geometry, CConf
         /*--- Only nodes owned by this rank, halo nodes are obtained from the owning rank ---*/
         if (geometry->nodes->GetDomain(iNode) && !isAdded[iNode]) {
           isAdded[iNode] = true;
-          BoundNodes.push_back(new CRadialBasisFunctionNode(iNode, iMarker, iVertex));
+          nodes.push_back(new CRadialBasisFunctionNode(iNode, iMarker, iVertex));
         }
       }
     }
   }
-
-  /*--- Sorting of the boundary nodes based on their index ---*/
-  sort(BoundNodes.begin(), BoundNodes.end(), [](const CRadialBasisFunctionNode* a, const CRadialBasisFunctionNode* b) {
-    return a->GetIndex() < b->GetIndex();
-  });
 }
 
 void CRadialBasisFunctionInterpolation::SetCtrlNodes(CConfig* config) {
-  /*--- Assigning the control nodes based on whether data reduction is applied or not. ---*/
-  if (config->GetRBFParam().DataReduction) {
-    /*--- Control nodes are an empty set ---*/
-    ControlNodes = &ReducedControlNodes;
-  } else {
-    /*--- Control nodes are the boundary nodes ---*/
-    ControlNodes = &BoundNodes;
+  /*--- Assigning the control nodes. In case of data reduction starting with an empty set. ---*/
+
+  if (!config->GetRBFParam().DataReduction) {
+    ctrl_node_indices.resize(nodes.size());
+    for (auto iNode = 0ul; iNode < nodes.size(); iNode++) {
+      nodes[iNode]->SetControl();
+      ctrl_node_indices[iNode] = iNode;
+    }
   }
 
   /*--- Obtaining the total number of control nodes. ---*/
@@ -254,7 +250,7 @@ void CRadialBasisFunctionInterpolation::ComputeInterpolationMatrix(CGeometry* ge
 
 void CRadialBasisFunctionInterpolation::SetDeformation(CGeometry* geometry, CConfig* config) {
   /*--- Initialization of the deformation vector ---*/
-  su2activematrix localDeformation(ControlNodes->size(), nDim);
+  su2activematrix localDeformation(ctrl_node_indices.size(), nDim);
 
   /*--- If requested (no by default) impose the surface deflections in
     increments and solve the grid deformation with
@@ -262,15 +258,16 @@ void CRadialBasisFunctionInterpolation::SetDeformation(CGeometry* geometry, CCon
   const su2double VarIncrement = 1.0 / config->GetGridDef_Nonlinear_Iter();
 
   /*--- Loop over the control nodes ---*/
-  for (auto iNode = 0ul; iNode < ControlNodes->size(); iNode++) {
-    const auto iMarker = (*ControlNodes)[iNode]->GetMarker();
+  for (auto iNode = 0ul; iNode < ctrl_node_indices.size(); iNode++) {
+    const auto* node = nodes[ctrl_node_indices[iNode]];
+    const auto iMarker = node->GetMarker();
 
     /*--- Setting nonzero displacement of the deformation markers, else setting zero displacement for static markers
      * ---*/
     if (IsDeformationMarker(config, iMarker)) {
       for (auto iDim = 0u; iDim < nDim; iDim++) {
-        localDeformation(iNode, iDim) = SU2_TYPE::GetValue(
-            geometry->vertex[iMarker][(*ControlNodes)[iNode]->GetVertex()]->GetVarCoord()[iDim] * VarIncrement);
+        localDeformation(iNode, iDim) =
+            SU2_TYPE::GetValue(geometry->vertex[iMarker][node->GetVertex()]->GetVarCoord()[iDim] * VarIncrement);
       }
     } else {
       for (auto iDim = 0u; iDim < nDim; iDim++) {
@@ -323,7 +320,7 @@ void CRadialBasisFunctionInterpolation::SetInternalNodes(CGeometry* geometry, CC
                                                          vector<unsigned long>& internalNodes) {
   /*--- Flag the boundary nodes with known deformation ---*/
   vector<bool> isBoundNode(geometry->GetnPoint(), false);
-  for (const auto* node : BoundNodes) {
+  for (const auto* node : nodes) {
     isBoundNode[node->GetIndex()] = true;
   }
 
@@ -410,14 +407,14 @@ void CRadialBasisFunctionInterpolation::UpdateBoundCoords(CGeometry* geometry, C
   /*--- In case of data reduction, the non-control boundary nodes are treated as if they where internal nodes ---*/
   if (config->GetRBFParam().DataReduction) {
     /*--- Looping over the non selected boundary nodes ---*/
-    for (auto iNode = 0ul; iNode < BoundNodes.size(); iNode++) {
+    for (const auto* node : nodes) {
+      if (node->GetControl()) continue;
       su2double var_coord[3] = {0.0};
 
       /*--- Finding contribution of each control node ---*/
       for (auto jNode = 0ul; jNode < nCtrlNodesGlobal; jNode++) {
         /*--- Distance of non-selected boundary node to control node ---*/
-        auto dist = GeometryToolbox::Distance(nDim, CtrlCoords[jNode],
-                                              geometry->nodes->GetCoord(BoundNodes[iNode]->GetIndex()));
+        auto dist = GeometryToolbox::Distance(nDim, CtrlCoords[jNode], geometry->nodes->GetCoord(node->GetIndex()));
 
         /*--- Evaluation of the radial basis function based on the distance ---*/
         auto rbf = SU2_TYPE::GetValue(CRadialBasisFunction::Get_RadialBasisValue(type, radius, dist));
@@ -430,17 +427,15 @@ void CRadialBasisFunctionInterpolation::UpdateBoundCoords(CGeometry* geometry, C
 
       /*--- Applying the coordinate variation and resetting the var_coord vector ---*/
       for (auto iDim = 0u; iDim < nDim; iDim++) {
-        geometry->nodes->AddCoord(BoundNodes[iNode]->GetIndex(), iDim, var_coord[iDim]);
+        geometry->nodes->AddCoord(node->GetIndex(), iDim, var_coord[iDim]);
       }
     }
   }
 
   /*--- Applying the surface deformation, which are stored in the deformation vector ---*/
-  for (auto jNode = 0ul; jNode < ControlNodes->size(); jNode++) {
-    if (IsDeformationMarker(config, (*ControlNodes)[jNode]->GetMarker())) {
-      for (auto iDim = 0u; iDim < nDim; iDim++) {
-        geometry->nodes->AddCoord((*ControlNodes)[jNode]->GetIndex(), iDim, CtrlNodeDeformation(jNode, iDim));
-      }
+  for (auto jNode = 0ul; jNode < ctrl_node_indices.size(); jNode++) {
+    for (auto iDim = 0u; iDim < nDim; iDim++) {
+      geometry->nodes->AddCoord(nodes[ctrl_node_indices[jNode]]->GetIndex(), iDim, CtrlNodeDeformation(jNode, iDim));
     }
   }
 }
@@ -452,10 +447,10 @@ void CRadialBasisFunctionInterpolation::GetInitMaxErrorNode(CGeometry* geometry,
   maxErrorLocal = 0.0;
 
   /*--- Loop over the nodes ---*/
-  for (auto iNode = 0ul; iNode < BoundNodes.size(); iNode++) {
+  for (auto iNode = 0ul; iNode < nodes.size(); iNode++) {
     /*--- Compute to squared norm of the deformation ---*/
     su2double normSquaredDeformation = GeometryToolbox::SquaredNorm(
-        nDim, geometry->vertex[BoundNodes[iNode]->GetMarker()][BoundNodes[iNode]->GetVertex()]->GetVarCoord());
+        nDim, geometry->vertex[nodes[iNode]->GetMarker()][nodes[iNode]->GetVertex()]->GetVarCoord());
 
     /*--- In case squared norm deformation is larger than the error, update the error ---*/
     if (normSquaredDeformation > maxErrorLocal) {
@@ -475,11 +470,11 @@ void CRadialBasisFunctionInterpolation::SetCtrlNodeCoords(CGeometry* geometry) {
   CtrlCoords.resize(nCtrlNodesGlobal, nDim);
 
   /*--- Array containing the local control node coordinates ---*/
-  su2activematrix localCoords(ControlNodes->size(), nDim);
+  su2activematrix localCoords(ctrl_node_indices.size(), nDim);
 
   /*--- Storing local control node coordinates ---*/
-  for (auto iNode = 0ul; iNode < ControlNodes->size(); iNode++) {
-    const auto* coord = geometry->nodes->GetCoord((*ControlNodes)[iNode]->GetIndex());
+  for (auto iNode = 0ul; iNode < ctrl_node_indices.size(); iNode++) {
+    const auto* coord = geometry->nodes->GetCoord(nodes[ctrl_node_indices[iNode]]->GetIndex());
     for (auto iDim = 0u; iDim < nDim; iDim++) {
       localCoords(iNode, iDim) = coord[iDim];
     }
@@ -512,12 +507,13 @@ void CRadialBasisFunctionInterpolation::GetInterpError(CGeometry* geometry, CCon
   maxErrorLocal = 0.0;
 
   /*--- Loop over non-selected boundary nodes ---*/
-  for (auto iNode = 0ul; iNode < BoundNodes.size(); iNode++) {
+  for (auto iNode = 0ul; iNode < nodes.size(); iNode++) {
+    if (nodes[iNode]->GetControl()) continue;
     /*--- Compute nodal error ---*/
     GetNodalError(geometry, config, type, radius, iNode, localError);
 
     /*--- Setting error ---*/
-    BoundNodes[iNode]->SetError(localError, nDim);
+    nodes[iNode]->SetError(localError, nDim);
 
     /*--- Compute error magnitude and update local maximum error if necessary ---*/
     su2double errorMagnitude = GeometryToolbox::Norm(nDim, localError);
@@ -537,8 +533,8 @@ void CRadialBasisFunctionInterpolation::GetNodalError(CGeometry* geometry, CConf
   /*--- If node is part of a moving boundary then the error is defined as the difference
            between the found and prescribed displacements. Thus, here the displacement is substracted from the error
      ---*/
-  if (IsDeformationMarker(config, BoundNodes[iNode]->GetMarker())) {
-    auto displacement = geometry->vertex[BoundNodes[iNode]->GetMarker()][BoundNodes[iNode]->GetVertex()]->GetVarCoord();
+  if (IsDeformationMarker(config, nodes[iNode]->GetMarker())) {
+    auto displacement = geometry->vertex[nodes[iNode]->GetMarker()][nodes[iNode]->GetVertex()]->GetVarCoord();
 
     for (auto iDim = 0u; iDim < nDim; iDim++) {
       localError[iDim] = -displacement[iDim] * VarIncrement;
@@ -554,8 +550,7 @@ void CRadialBasisFunctionInterpolation::GetNodalError(CGeometry* geometry, CConf
   /*--- Finding contribution of each control node ---*/
   for (auto jNode = 0ul; jNode < nCtrlNodesGlobal; jNode++) {
     /*--- Distance between non-selected boundary node and control node ---*/
-    auto dist =
-        GeometryToolbox::Distance(nDim, CtrlCoords[jNode], geometry->nodes->GetCoord(BoundNodes[iNode]->GetIndex()));
+    auto dist = GeometryToolbox::Distance(nDim, CtrlCoords[jNode], geometry->nodes->GetCoord(nodes[iNode]->GetIndex()));
 
     /*--- Evaluation of Radial Basis Function ---*/
     auto rbf = SU2_TYPE::GetValue(CRadialBasisFunction::Get_RadialBasisValue(type, radius, dist));
@@ -569,32 +564,29 @@ void CRadialBasisFunctionInterpolation::GetNodalError(CGeometry* geometry, CConf
 
 void CRadialBasisFunctionInterpolation::SetCorrection(CGeometry* geometry, CConfig* config, const RADIAL_BASIS& type,
                                                       const vector<unsigned long>& internalNodes) {
-  /*--- The non-selected control nodes still have a nonzero error once the maximum error falls below the data reduction
-     tolerance. This error is applied as correction and interpolated into the volumetric mesh for internal nodes that
-     fall within the correction radius. To evaluate whether an internal node falls within the correction radius an AD
-     tree is constructed of the boundary nodes, making it possible to determine the distance to the nearest boundary
-     node. The selected control nodes are included in the AD tree to avoid problems with hight aspect ratio cells near
-     the considered geometry. ---*/
+  /*--- The non-selected boundary nodes still have a nonzero error once the maximum error falls below the data
+    reduction tolerance. This error is applied as correction and interpolated into the volumetric mesh for internal
+    nodes that fall within the correction radius. To evaluate whether an internal node falls within the correction
+    radius an AD tree is constructed of the boundary nodes, making it possible to determine the distance to the
+    nearest boundary node. The selected control nodes are included in the AD tree with zero error, to avoid problems
+    with high aspect ratio cells near the considered geometry. ---*/
 
   /*--- Correction radius, equal to maximum error times a prescribed constant ---*/
   const su2double correctionRadius = config->GetRBFParam().GreedyCorrectionFactor * MaxErrorGlobal;
 
-  /*--- Number of non-selected boundary nodes and total number of boundary nodes in the AD tree ---*/
-  const auto nNonSelected = BoundNodes.size();
-  const auto nTreeNodes = nNonSelected + ReducedControlNodes.size();
+  /*--- AD tree of all boundary nodes, the IDs are the indices in nodes. Control nodes have zero error. ---*/
+  const auto nTreeNodes = nodes.size();
 
   if (nTreeNodes > 0) {
-    /*--- Coordinates and IDs of the boundary nodes. IDs smaller than nNonSelected refer to the non-selected
-      boundary nodes, the remaining IDs to the control nodes. ---*/
+    /*--- Coordinates and IDs of the boundary nodes. ---*/
     vector<su2double> coordBound(nDim * nTreeNodes);
     vector<unsigned long> pointIDs(nTreeNodes);
 
-    for (auto iVertex = 0ul; iVertex < nTreeNodes; iVertex++) {
-      const auto* node = (iVertex < nNonSelected) ? BoundNodes[iVertex] : ReducedControlNodes[iVertex - nNonSelected];
-      const auto* coord = geometry->nodes->GetCoord(node->GetIndex());
-      pointIDs[iVertex] = iVertex;
+    for (auto iNode = 0ul; iNode < nTreeNodes; iNode++) {
+      const auto* coord = geometry->nodes->GetCoord(nodes[iNode]->GetIndex());
+      pointIDs[iNode] = iNode;
       for (auto iDim = 0u; iDim < nDim; iDim++) {
-        coordBound[iVertex * nDim + iDim] = coord[iDim];
+        coordBound[iNode * nDim + iDim] = coord[iDim];
       }
     }
 
@@ -610,10 +602,10 @@ void CRadialBasisFunctionInterpolation::SetCorrection(CGeometry* geometry, CConf
       boundADT.DetermineNearestNode(geometry->nodes->GetCoord(iPoint), dist, pointID, rankID);
 
       /*--- Nearest node is a control node, which has zero error ---*/
-      if (pointID >= nNonSelected) continue;
+      if (nodes[pointID]->GetControl()) continue;
 
       const auto rbf = SU2_TYPE::GetValue(CRadialBasisFunction::Get_RadialBasisValue(type, correctionRadius, dist));
-      const auto* err = BoundNodes[pointID]->GetError();
+      const auto* err = nodes[pointID]->GetError();
 
       for (auto iDim = 0u; iDim < nDim; iDim++) {
         geometry->nodes->AddCoord(iPoint, iDim, -rbf * err[iDim]);
@@ -622,7 +614,8 @@ void CRadialBasisFunctionInterpolation::SetCorrection(CGeometry* geometry, CConf
   }
 
   /*--- Applying the correction to the non-selected boundary nodes ---*/
-  for (const auto* node : BoundNodes) {
+  for (const auto* node : nodes) {
+    if (node->GetControl()) continue;
     const auto* err = node->GetError();
     for (auto iDim = 0u; iDim < nDim; iDim++) {
       geometry->nodes->AddCoord(node->GetIndex(), iDim, -err[iDim]);
@@ -632,29 +625,27 @@ void CRadialBasisFunctionInterpolation::SetCorrection(CGeometry* geometry, CConf
 
 void CRadialBasisFunctionInterpolation::AddControlNode(unsigned long maxErrorNode) {
   /*--- Addition of node to the reduced set of control nodes ---*/
-  ReducedControlNodes.push_back(BoundNodes[maxErrorNode]);
-
-  /*--- Removal of node among the non-selected boundary nodes ---*/
-  BoundNodes.erase(BoundNodes.begin() + maxErrorNode);
+  const su2double zero[3] = {0.0, 0.0, 0.0};
+  nodes[maxErrorNode]->SetControl();
+  nodes[maxErrorNode]->SetError(zero, nDim);
+  ctrl_node_indices.push_back(maxErrorNode);
 }
 
 void CRadialBasisFunctionInterpolation::ComputeNCtrlNodesGlobal() {
   /*--- Determining the global number of control nodes ---*/
 
   /*--- Local number of control nodes ---*/
-  auto local_nControlNodes = ControlNodes->size();
+  auto local_nControlNodes = ctrl_node_indices.size();
 
   /*--- Summation of local number of control nodes ---*/
   SU2_MPI::Allreduce(&local_nControlNodes, &nCtrlNodesGlobal, 1, MPI_UNSIGNED_LONG, MPI_SUM, SU2_MPI::GetComm());
 }
 
 void CRadialBasisFunctionInterpolation::ClearNodes() {
-  for (auto* node : BoundNodes) delete node;
-  for (auto* node : ReducedControlNodes) delete node;
-  BoundNodes.clear();
-  ReducedControlNodes.clear();
+  for (auto* node : nodes) delete node;
+  nodes.clear();
+  ctrl_node_indices.clear();
 
-  ControlNodes = nullptr;
   nCtrlNodesGlobal = 0;
   MaxErrorGlobal = 0.0;
   DataReductionTolerance = 0.0;
