@@ -34,6 +34,20 @@
  * \author F. van Steen
  */
 class CRadialBasisFunctionNode {
+
+public:
+  /*!
+   * \brief Type of boundary node.
+   * DISPLACED: prescribed displacement (moving or fixed boundary).
+   * EDGE: node sliding along a curve.
+   * SURFACE: node sliding on a surface.
+   */
+  enum class NODETYPE { 
+    DISPLACED, 
+    EDGE, 
+    SURFACE 
+  };
+
  protected:
   unsigned long idx;         /*!< \brief Global index. */
   unsigned short marker_idx; /*!< \brief Marker index. */
@@ -42,6 +56,8 @@ class CRadialBasisFunctionNode {
 
   su2double error[3]; /*!< \brief Nodal data reduction error. */
 
+  NODETYPE type; /*!< \brief Type of the boundary node. */
+
  public:
   /*!
    * \brief Constructor of the class.
@@ -49,8 +65,8 @@ class CRadialBasisFunctionNode {
    * \param[in] marker_val - Local marker index.
    * \param[in] vertex_val - Local vertex index.
    */
-  CRadialBasisFunctionNode(unsigned long idx_val, unsigned short marker_val, unsigned long vertex_val)
-      : idx(idx_val), marker_idx(marker_val), vertex_idx(vertex_val) {}
+  CRadialBasisFunctionNode(unsigned long idx_val, unsigned short marker_val, unsigned long vertex_val, NODETYPE type_val = NODETYPE::DISPLACED)
+      : idx(idx_val), marker_idx(marker_val), vertex_idx(vertex_val), type(type_val) {}
 
   /*!
    * \brief Returns local global index.
@@ -96,4 +112,9 @@ class CRadialBasisFunctionNode {
    * \return RBF control node.
    */
   inline bool GetControl() const { return control; }
+
+  /*!
+   * \brief Returns the type of the node.
+   */
+  inline NODETYPE GetNodeType() const { return type; }
 };

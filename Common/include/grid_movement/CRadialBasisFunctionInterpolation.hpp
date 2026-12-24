@@ -39,6 +39,11 @@ class CRadialBasisFunctionInterpolation : public CVolumetricMovement {
   vector<CRadialBasisFunctionNode*> nodes; /*!< \brief vector containing all boundary nodes.*/
   vector<unsigned long> ctrl_node_indices; /*!< \brief Indices in nodes of the control nodes. */
 
+  using NODETYPE = CRadialBasisFunctionNode::NODETYPE;
+
+  /*!< \brief Indices in nodes per node type and per (global, config file) marker index. */
+  map<NODETYPE, map<unsigned short, vector<unsigned long>>> node_indices;
+
   su2activematrix CtrlNodeDeformation; /*!< \brief Control Node Deformation.*/
   su2activematrix InterpCoeff;         /*!< \brief Control node interpolation coefficients.*/
 
@@ -228,4 +233,13 @@ class CRadialBasisFunctionInterpolation : public CVolumetricMovement {
    * \brief Deleting the RBF nodes and resetting the data of a previous deformation.
    */
   void ClearNodes();
+
+  /*!
+   * \brief Determine the type of a node on a sliding marker.
+   * \param[in] geometry - Geometrical definition of the problem.
+   * \param[in] config - Definition of the particular problem.
+   * \param[in] iPoint - Local point index.
+   * \return Type of the node.
+   */
+  NODETYPE GetSlidingNodeType(CGeometry* geometry, CConfig* config, unsigned long iPoint) const;
 };

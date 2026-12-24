@@ -190,11 +190,36 @@ void CRadialBasisFunctionInterpolation::SetBoundNodes(CGeometry* geometry, CConf
         /*--- Only nodes owned by this rank, halo nodes are obtained from the owning rank ---*/
         if (geometry->nodes->GetDomain(iNode) && !isAdded[iNode]) {
           isAdded[iNode] = true;
-          nodes.push_back(new CRadialBasisFunctionNode(iNode, iMarker, iVertex));
+          const auto type = config->GetMarker_All_Deform_Mesh_Slide(iMarker) ? GetSlidingNodeType(geometry, config, iNode)
+                                                                             : NODETYPE::DISPLACED;
+          nodes.push_back(new CRadialBasisFunctionNode(iNode, iMarker, iVertex, type));
         }
       }
     }
   }
+
+  /*--- Indices of the nodes per type and per global marker ---*/
+  for (auto iNode = 0ul; iNode < nodes.size(); iNode++) {
+    const auto iMarker = nodes[iNode]->GetMarker();
+    const auto globalMarker = config->GetMarker_CfgFile_TagBound(config->GetMarker_All_TagBound(iMarker));
+    node_indices[nodes[iNode]->GetNodeType()][globalMarker].push_back(iNode);
+  }
+}
+
+CRadialBasisFunctionNode::NODETYPE CRadialBasisFunctionInterpolation::GetSlidingNodeType(CGeometry* geometry,
+                                                                                         CConfig* config,
+                                                                                         unsigned long iPoint) const {
+  /*--- The type of a node on a sliding marker follows from the number of (non send/receive) markers it lies on.
+    On a single marker it slides along the boundary, on two markers in 3D it slides along their intersection.
+    Corner nodes, on more markers, are fixed. ---*/
+  unsigned short nMarkers = 0;
+  for (auto iMarker = 0u; iMarker < config->GetnMarker_All(); iMarker++) {
+    if (!config->GetMarker_All_SendRecv(iMarker) && geometry->nodes->GetVertex(iPoint, iMarker) != -1) nMarkers++;
+  }
+
+  if (nMarkers == 1) return (nDim == 2) ? NODETYPE::EDGE : NODETYPE::SURFACE;
+  if (nDim == 3 && nMarkers == 2) return NODETYPE::EDGE;
+  return NODETYPE::DISPLACED;
 }
 
 void CRadialBasisFunctionInterpolation::SetCtrlNodes(CConfig* config) {
@@ -645,6 +670,7 @@ void CRadialBasisFunctionInterpolation::ClearNodes() {
   for (auto* node : nodes) delete node;
   nodes.clear();
   ctrl_node_indices.clear();
+  node_indices.clear();
 
   nCtrlNodesGlobal = 0;
   MaxErrorGlobal = 0.0;
